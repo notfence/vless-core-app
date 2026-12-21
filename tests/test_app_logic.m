@@ -243,6 +243,8 @@ static void dataTests(void) {
     NSArray *configs = @[@{@"uri": @"socks5://example.test:1080"}];
     VCConfigurationDataSelection initial = VCInitialConfigurationData(nil, NO, configs, @[], YES);
     CHECK("storage/legacy-migration-source", initial.configs == configs && initial.writable);
+    VCStoreLoadStatus status;
+    CHECK("storage/missing-file", !VCReadConfigurationStore(&paths, &status) && status == VCStoreMissing);
     initial = VCInitialConfigurationData(nil, YES, nil, nil, YES);
     CHECK("storage/corrupt-store-not-overwritten", !initial.writable && initial.configs == nil);
     initial = VCInitialConfigurationData(@{@"configs": @[], @"subscriptions": @[]}, YES, configs, nil, YES);
@@ -252,6 +254,22 @@ static void dataTests(void) {
     BOOL exists = NO;
     CHECK("storage/load-real-file", [[[VCLoadProtectedConfigurationDataAtPaths(&exists, &paths) objectForKey:@"configs"] firstObject] isEqual:[configs firstObject]] && exists);
     CHECK("storage/get-key-command", [lastCommand isEqual:@"STORE_KEY\tGET\n"]);
+    keyReply = nil;
+    CHECK("storage/temporary-ipc", !VCReadConfigurationStore(&paths, &status) && status == VCStoreRetry);
+    CHECK("storage/no-key-creation-on-retry", [lastCommand isEqual:@"STORE_KEY\tGET\n"]);
+    for (NSString *failure in @[@"ERR secure store unavailable", @"ERR unauthorized client", @"OK invalid",
+                               @"OK 0200000000000000000000000000000000000000000000000000000000000000"]) {
+        keyReply = failure;
+        CHECK("storage/permanent-error", !VCReadConfigurationStore(&paths, &status) && status == VCStoreFailed);
+    }
+    keyReply = @"OK 0100000000000000000000000000000000000000000000000000000000000000";
+    CHECK("storage/recovered", [[VCReadConfigurationStore(&paths, &status) objectForKey:@"configs"] isEqual:configs] && status == VCStoreLoaded);
+    for (NSNumber *delay in @[@5,@15,@30,@60,@100]) {
+        double now = 0, pause;
+        NSUInteger attempts = 0;
+        while (now < [delay doubleValue] && (pause = VCStoreRetryDelay(attempts++, now)) > 0) now += pause;
+        CHECK("storage/bounded-retry", attempts <= 20 && now <= 65 && now >= MIN(65, [delay doubleValue]));
+    }
     struct stat st; CHECK("storage/file-permissions", stat([paths.file fileSystemRepresentation], &st) == 0 && (st.st_mode & 0777) == 0600);
     keyReply = @"OK invalid";
     CHECK("storage/malformed-key-no-overwrite", !VCSaveProtectedConfigurationDataAtPaths(@[], @[], &paths));

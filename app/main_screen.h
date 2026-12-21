@@ -54,6 +54,11 @@
     NSMutableArray *_subscriptions;
     dispatch_queue_t _configurationQueue;
     BOOL _configurationLoading;
+    BOOL _configurationUnavailable;
+    BOOL _configurationRetryPending;
+    BOOL _configurationRetryable;
+    NSUInteger _configurationAttempts;
+    NSTimeInterval _configurationLoadStarted;
     BOOL _metadataPreparationRunning;
     BOOL _metadataPreparationPending;
     NSUInteger _metadataRevision;
@@ -189,6 +194,9 @@
 - (void)saveSettings;
 - (void)saveData;
 - (void)loadData;
+- (void)readConfigurationStore;
+- (void)retryConfigurationLoad;
+- (void)configurationLoadFailed:(VCStoreLoadStatus)status;
 - (void)completeConfigurationLoad:(NSDictionary *)loaded;
 - (void)prepareProfileMetadata;
 - (void)profileMetadataPrepared:(NSDictionary *)metadata;

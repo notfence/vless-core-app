@@ -110,7 +110,7 @@ extern CGFloat const kVCMarqueePixelsPerSecond;
 
 BOOL VCSaveProtectedConfigurationData(NSArray *configs, NSArray *subscriptions);
 
-NSDictionary *VCLoadProtectedConfigurationData(BOOL *fileExistsOut);
+NSDictionary *VCLoadProtectedConfigurationData(VCStoreLoadStatus *status, BOOL allowBootstrap);
 
 NSString *SendCommand(NSString *cmdLine);
 NSString *VCReadDiagnosticReport(BOOL includeTechnicalLogs);

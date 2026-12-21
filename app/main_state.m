@@ -157,7 +157,7 @@ static BOOL gVCSecureStoreWritable = YES;
 }
 
 - (void)saveMainState {
-    if (_configurationLoading) return;
+    if (_configurationLoading || _configurationUnavailable) return;
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     NSDictionary *lastSelection = nil;
     if (_selectedConfigIndex >= 0 && _selectedConfigIndex < (NSInteger)[_configs count]) {
@@ -225,6 +225,7 @@ static BOOL gVCSecureStoreWritable = YES;
 
 - (void)loadData {
     _configurationLoading=YES;
+    _configurationLoadStarted=[NSProcessInfo processInfo].systemUptime;
     _configurationBackgroundTask=UIBackgroundTaskInvalid;
     _configurationQueue=dispatch_queue_create("com.vlesscore.configuration", DISPATCH_QUEUE_SERIAL);
     VCStoragePaths paths=VCMainStoragePaths();
@@ -240,14 +241,26 @@ static BOOL gVCSecureStoreWritable = YES;
     _stealthModeEnabled=[defaults boolForKey:kDefaultsStealthModeKey];
     _darkThemeEnabled=[defaults boolForKey:kDefaultsDarkThemeKey];
     _automaticUpdateChecksEnabled=[defaults objectForKey:kDefaultsAutomaticUpdateChecksKey] ? [defaults boolForKey:kDefaultsAutomaticUpdateChecksKey] : YES;
+    [self readConfigurationStore];
+}
+
+- (void)readConfigurationStore {
+    NSUserDefaults *defaults=[NSUserDefaults standardUserDefaults];
     NSArray *legacyConfigs=[[defaults objectForKey:kDefaultsConfigsKey] retain];
     NSArray *legacySubscriptions=[[defaults objectForKey:kDefaultsSubsKey] retain];
-    BOOL writable=gVCSecureStoreWritable;
+    BOOL requireExisting=_configurationUnavailable;
+    BOOL initialAttempt = _configurationAttempts == 0;
+    _configurationAttempts++;
     dispatch_async(_configurationQueue, ^{
         NSAutoreleasePool *pool=[[NSAutoreleasePool alloc] init];
-        BOOL exists=NO;
-        NSDictionary *protectedData=VCLoadProtectedConfigurationData(&exists);
-        VCConfigurationDataSelection selected=VCInitialConfigurationData(protectedData,exists,legacyConfigs,legacySubscriptions,writable);
+        VCStoreLoadStatus status;
+        NSDictionary *protectedData=VCLoadProtectedConfigurationData(&status,initialAttempt);
+        if (!protectedData && (status != VCStoreMissing || requireExisting)) {
+            dispatch_async(dispatch_get_main_queue(), ^{ [self configurationLoadFailed:status]; });
+            [legacyConfigs release]; [legacySubscriptions release]; [pool drain];
+            return;
+        }
+        VCConfigurationDataSelection selected=VCInitialConfigurationData(protectedData,status != VCStoreMissing,legacyConfigs,legacySubscriptions,YES);
         NSArray *configs=selected.configs ?: @[],*subscriptions=selected.subscriptions ?: @[];
         BOOL migrated=NO;
         if (!protectedData && selected.writable && (legacyConfigs || legacySubscriptions)) migrated=VCSaveProtectedConfigurationData(configs,subscriptions);
@@ -256,6 +269,43 @@ static BOOL gVCSecureStoreWritable = YES;
         dispatch_async(dispatch_get_main_queue(), ^{ [self completeConfigurationLoad:loaded]; [loaded release]; });
         [legacyConfigs release]; [legacySubscriptions release]; [pool drain];
     });
+}
+
+- (void)configurationLoadFailed:(VCStoreLoadStatus)status {
+    _configurationUnavailable=YES;
+    gVCSecureStoreWritable=NO;
+    _configurationRetryable=status == VCStoreRetry;
+    NSTimeInterval elapsed=[NSProcessInfo processInfo].systemUptime-_configurationLoadStarted;
+    NSTimeInterval delay=_configurationRetryable ? VCStoreRetryDelay(_configurationAttempts-1,elapsed) : 0;
+    if (_configurationAttempts == 1 || !delay) {
+        VCRecordAppEvent(@"diagnostics", @"Configuration store unavailable",
+                         [NSString stringWithFormat:@"attempts=%lu retry=%d", (unsigned long)_configurationAttempts, delay > 0]);
+    }
+    if (delay>0) {
+        _configurationRetryPending=YES;
+        [self performSelector:@selector(retryConfigurationLoad) withObject:nil afterDelay:delay];
+        return;
+    }
+    _configurationLoading=NO;
+    _settingsBtn.enabled=YES;
+    [self updateMainEmptyState];
+    [self updateConnectButton];
+    [self showStatus:@"Configuration store is unavailable" ok:NO];
+}
+
+- (void)retryConfigurationLoad {
+    if (!_configurationUnavailable || (_configurationLoading && !_configurationRetryPending)) return;
+    if ([[UIApplication sharedApplication] applicationState] != UIApplicationStateActive) return;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(retryConfigurationLoad) object:nil];
+    _configurationRetryPending=NO;
+    if (!_configurationLoading) {
+        _configurationLoading=YES;
+        _configurationAttempts=0;
+        _configurationLoadStarted=[NSProcessInfo processInfo].systemUptime;
+        [self updateMainEmptyState];
+        [self updateConnectButton];
+    }
+    [self readConfigurationStore];
 }
 
 - (void)completeConfigurationLoad:(NSDictionary *)loaded {
@@ -360,6 +410,8 @@ static BOOL gVCSecureStoreWritable = YES;
                       (unsigned long)[_subscriptions count],
                       [[loaded objectForKey:@"secure"] boolValue] ? 1 : 0,
                       gVCSecureStoreWritable ? 1 : 0]);
+    _configurationUnavailable=NO;
+    _configurationRetryable=NO;
     _configurationLoading=NO;
     _plusBtn.enabled=YES; _refreshBtn.enabled=YES; _settingsBtn.enabled=YES;
     [self normalizeSelection];

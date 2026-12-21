@@ -1109,12 +1109,22 @@ static NSArray *VCHeaderPresentationInputs(NSDictionary *subscription, NSUIntege
     iconCircle.layer.borderWidth = 1.5f;
     iconCircle.layer.borderColor = VCAccentColor().CGColor;
 
-    CGFloat iconSize = 26.0f * circleSize / 58.0f;
-    CGFloat iconInset = (circleSize - iconSize) * 0.5f;
-    UIImageView *icon = [[[UIImageView alloc] initWithFrame:CGRectMake(iconInset, iconInset, iconSize, iconSize)] autorelease];
-    icon.image = TintImageWithColor(MakeIconImage(VCIconTypeAdd, 26.0f, YES), VCAccentColor());
-    icon.contentMode = UIViewContentModeScaleAspectFit;
-    [iconCircle addSubview:icon];
+    if (_configurationUnavailable) {
+        UILabel *mark = [[[UILabel alloc] initWithFrame:iconCircle.bounds] autorelease];
+        mark.backgroundColor = [UIColor clearColor];
+        mark.textAlignment = NSTextAlignmentCenter;
+        mark.font = [UIFont boldSystemFontOfSize:circleSize * 0.6f];
+        mark.textColor = VCAccentColor();
+        mark.text = @"!";
+        [iconCircle addSubview:mark];
+    } else {
+        CGFloat iconSize = 26.0f * circleSize / 58.0f;
+        CGFloat iconInset = (circleSize - iconSize) * 0.5f;
+        UIImageView *icon = [[[UIImageView alloc] initWithFrame:CGRectMake(iconInset, iconInset, iconSize, iconSize)] autorelease];
+        icon.image = TintImageWithColor(MakeIconImage(VCIconTypeAdd, 26.0f, YES), VCAccentColor());
+        icon.contentMode = UIViewContentModeScaleAspectFit;
+        [iconCircle addSubview:icon];
+    }
     [container addSubview:iconCircle];
 
     UILabel *title = [[[UILabel alloc] initWithFrame:CGRectMake(0.0f, titleY, containerWidth, 24.0f)] autorelease];
@@ -1122,7 +1132,7 @@ static NSArray *VCHeaderPresentationInputs(NSDictionary *subscription, NSUIntege
     title.textColor = VCPrimaryTextColor();
     title.font = [UIFont boldSystemFontOfSize:17.0f];
     title.textAlignment = NSTextAlignmentCenter;
-    title.text = @"Add your first connection";
+    title.text = _configurationUnavailable ? @"Configurations unavailable" : @"Add your first connection";
     [container addSubview:title];
 
     UILabel *detail = [[[UILabel alloc] initWithFrame:CGRectMake(8.0f, detailY, containerWidth - 16.0f, 42.0f)] autorelease];
@@ -1131,21 +1141,22 @@ static NSArray *VCHeaderPresentationInputs(NSDictionary *subscription, NSUIntege
     detail.font = [UIFont systemFontOfSize:13.0f];
     detail.textAlignment = NSTextAlignmentCenter;
     detail.numberOfLines = 2;
-    detail.text = @"Import a configuration or subscription\nto start using vless-core.";
+    detail.text = _configurationUnavailable ? @"Could not load saved configurations and subscriptions." :
+        @"Import a configuration or subscription\nto start using vless-core.";
     [container addSubview:detail];
 
     UIButton *addButton = [UIButton buttonWithType:UIButtonTypeCustom];
     addButton.frame = CGRectMake(floorf((containerWidth - 164.0f) * 0.5f), buttonY, 164.0f, 40.0f);
     addButton.titleLabel.font = [UIFont boldSystemFontOfSize:14.0f];
-    [addButton setTitle:@"Add connection" forState:UIControlStateNormal];
+    [addButton setTitle:(_configurationUnavailable ? @"Retry" : @"Add connection") forState:UIControlStateNormal];
     [addButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [addButton setBackgroundImage:SolidImageWithColor(VCAccentColor()) forState:UIControlStateNormal];
     [addButton setBackgroundImage:SolidImageWithColor([VCAccentColor() colorWithAlphaComponent:0.72f])
                           forState:UIControlStateHighlighted];
     addButton.layer.cornerRadius = 8.0f;
     addButton.layer.masksToBounds = YES;
-    addButton.accessibilityHint = @"Opens configuration and subscription import options";
-    [addButton addTarget:self action:@selector(plusPressed) forControlEvents:UIControlEventTouchUpInside];
+    addButton.accessibilityHint = _configurationUnavailable ? @"Reloads saved configurations" : @"Opens configuration and subscription import options";
+    [addButton addTarget:self action:(_configurationUnavailable ? @selector(retryConfigurationLoad) : @selector(plusPressed)) forControlEvents:UIControlEventTouchUpInside];
     [container addSubview:addButton];
 
     [background addSubview:container];

@@ -252,7 +252,7 @@ def main():
         handler = main_settings.split(name, 1)[1].split('\n}', 1)[0]
         if '[self saveSettings];' not in handler or '[self saveData];' in handler:
             raise AssertionError('app/ordinary-settings-must-use-settings-only-save')
-    load = state.split('- (void)loadData {', 1)[1].split('\n}', 1)[0]
+    load = state.split('- (void)readConfigurationStore {', 1)[1].split('\n}', 1)[0]
     if 'dispatch_async(_configurationQueue' not in load or load.index('dispatch_async(_configurationQueue') > load.index('VCLoadProtectedConfigurationData'):
         raise AssertionError('app/configuration-load-must-run-in-background')
     completion = state.split('- (void)completeConfigurationLoad:', 1)[1].split('\n}', 1)[0]

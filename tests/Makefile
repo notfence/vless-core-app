@@ -216,9 +216,9 @@ $(HOST_BUILD_DIR)/test_subscription_menu.o: HOST_CPPFLAGS += -I$(HOST_BUILD_DIR)
 $(HOST_BUILD_DIR)/test_subscription_menu: $(HOST_BUILD_DIR)/test_subscription_menu.o
 	$(HOST_CC) $(SANITIZE) $^ -o $@ $(HOST_LIBS)
 
-$(HOST_BUILD_DIR)/main_state_save.inc: $(UI_SOURCE_ROOT)/app/main_state.m extract_ui_methods.py
+$(HOST_BUILD_DIR)/main_state_save.inc: $(UI_SOURCE_ROOT)/app/main_state.m extract_ui_methods.py Makefile
 	mkdir -p $(dir $@)
-	python3 extract_ui_methods.py $< $@ '- (void)saveData {' '?- (void)saveSettings {'
+	python3 extract_ui_methods.py $< $@ '- (void)saveData {' '?- (void)saveSettings {' '- (void)configurationLoadFailed:' '- (void)retryConfigurationLoad {'
 
 $(HOST_BUILD_DIR)/main_state_settings.inc: $(UI_SOURCE_ROOT)/app/main_settings.m extract_ui_methods.py
 	mkdir -p $(dir $@)

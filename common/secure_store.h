@@ -34,9 +34,10 @@ VCConfigurationDataSelection VCInitialConfigurationData(NSDictionary *protectedD
 
 BOOL VCWriteAllToFileDescriptor(int fd, const void *bytes, size_t length);
 BOOL VCEnsureSecureStoreDirectoryAtPaths(const VCStoragePaths *paths);
-NSData *VCReadSecureStoreFileAtPaths(BOOL *existsOut, const VCStoragePaths *paths);
+typedef enum { VCStoreMissing, VCStoreLoaded, VCStoreRetry, VCStoreFailed } VCStoreLoadStatus;
+NSDictionary *VCReadConfigurationStore(const VCStoragePaths *paths, VCStoreLoadStatus *status);
+NSTimeInterval VCStoreRetryDelay(NSUInteger attempt, NSTimeInterval elapsed);
 BOOL VCWriteSecureStoreFileAtPaths(NSData *data, const VCStoragePaths *paths);
-BOOL VCLoadSecureStoreKeyAtPaths(unsigned char key[32], BOOL createIfMissing, const VCStoragePaths *paths);
 BOOL VCSaveProtectedConfigurationDataAtPaths(NSArray *configs, NSArray *subscriptions, const VCStoragePaths *paths);
 NSDictionary *VCLoadProtectedConfigurationDataAtPaths(BOOL *fileExistsOut, const VCStoragePaths *paths);
 BOOL VCOpenDiagnosticEventDatabaseAtPaths(sqlite3 **databaseOut, const VCStoragePaths *paths);

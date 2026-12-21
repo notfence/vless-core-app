@@ -19,10 +19,12 @@ static NSString *storeCommand(NSString *command) {
 static BOOL protectFile(NSString *path) { (void)path; return YES; }
 static void VCRecordAppEvent(NSString *category,NSString *action,NSString *detail) { (void)category; (void)action; (void)detail; }
 
-@interface VCStateView : NSObject
+@interface VCStateView : NSObject { BOOL enabled; }
+@property(assign) BOOL enabled;
 - (void)reloadData;
 @end
 @implementation VCStateView
+@synthesize enabled;
 - (void)reloadData {}
 @end
 @interface VCStateChecker : NSObject { id delegate; }
@@ -32,8 +34,28 @@ static void VCRecordAppEvent(NSString *category,NSString *action,NSString *detai
 @synthesize delegate;
 @end
 
+enum { UIApplicationStateActive=0 };
+static NSInteger appState;
+static NSTimeInterval uptime;
+@interface VCStateClock : NSObject
++ (id)sharedApplication;
++ (VCStateClock *)processInfo;
+- (NSInteger)applicationState;
+- (NSTimeInterval)systemUptime;
+@end
+@implementation VCStateClock
++ (id)sharedApplication { return [[[self alloc] init] autorelease]; }
++ (VCStateClock *)processInfo { return [self sharedApplication]; }
+- (NSInteger)applicationState { return appState; }
+- (NSTimeInterval)systemUptime { return uptime; }
+@end
+
 @interface MainVC : NSObject {
 @public
+    VCStateView *_settingsBtn;
+    BOOL _configurationUnavailable,_configurationRetryPending,_configurationRetryable;
+    NSUInteger _configurationAttempts;
+    NSTimeInterval _configurationLoadStarted;
     BOOL _configurationLoading,_applyingConfigurationDraft,_configurationCommitInProgress;
     BOOL _autoUpdateSubscriptions,_preserveCustomSubscriptionNames,_stealthModeEnabled,_darkThemeEnabled,_automaticUpdateChecksEnabled;
     NSUInteger _configurationRevision,_storeSequence,metadataPreparations,mainStateSaves,completions;
@@ -74,7 +96,13 @@ static void VCRecordAppEvent(NSString *category,NSString *action,NSString *detai
 - (void)showStatus:(NSString *)text ok:(BOOL)ok { (void)text; (void)ok; }
 - (void)applyTheme {}
 - (void)dealloc { [_configs release]; [_subscriptions release]; [_subscriptionPingOrder release]; [_configurationWriter release]; [_tableView release]; [_updateChecker release]; [super dealloc]; }
+- (void)updateConnectButton {}
+- (void)readConfigurationStore { _configurationAttempts++; }
+#define UIApplication VCStateClock
+#define NSProcessInfo VCStateClock
 #include "main_state_save.inc"
+#undef NSProcessInfo
+#undef UIApplication
 #include "main_state_settings.inc"
 @end
 
@@ -126,6 +154,24 @@ int main(int argc,char **argv) {
         controller->_configurationLoading=YES;
         [controller settingsVC:nil didChangeDarkTheme:NO];
         CHECK("state/loading-does-not-save",controller->mainStateSaves==6 && keyRequests==1);
+        controller->_configurationAttempts=1;
+        controller->_settingsBtn=controller->_tableView;
+        [controller configurationLoadFailed:VCStoreRetry];
+        CHECK("state/retry-pending",controller->_configurationRetryPending && !gVCSecureStoreWritable);
+        appState=2;
+        [controller retryConfigurationLoad];
+        CHECK("state/retry-background",controller->_configurationAttempts==1);
+        appState=0;
+        [controller retryConfigurationLoad];
+        [controller retryConfigurationLoad];
+        CHECK("state/retry-resume-once",controller->_configurationAttempts==2);
+        uptime=66;
+        [controller configurationLoadFailed:VCStoreRetry];
+        CHECK("state/retry-timeout",!controller->_configurationLoading && controller->_configurationUnavailable && controller->_configurationRetryable && controller->_settingsBtn.enabled);
+        [controller retryConfigurationLoad];
+        CHECK("state/retry-new-budget",controller->_configurationLoading && controller->_configurationAttempts==1 && controller->_configurationLoadStarted==uptime);
+        [controller configurationLoadFailed:VCStoreFailed];
+        CHECK("state/retry-corrupt",!controller->_configurationLoading && !controller->_configurationRetryable && !gVCSecureStoreWritable);
     }
     struct rusage usage; getrusage(RUSAGE_SELF,&usage);
     printf("{\"count\":%lu,\"settings_ms\":%.6f,\"store_writes\":%lu,\"metadata_preparations\":%lu,\"cpu_s\":%.6f,\"maxrss\":%ld}\n",(unsigned long)count,elapsed,(unsigned long)keyRequests,(unsigned long)controller->metadataPreparations,usage.ru_utime.tv_sec+usage.ru_utime.tv_usec/1e6+usage.ru_stime.tv_sec+usage.ru_stime.tv_usec/1e6,usage.ru_maxrss);

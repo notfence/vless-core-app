@@ -56,11 +56,6 @@ BOOL VCSaveProtectedConfigurationData(NSArray *configs, NSArray *subscriptions) 
     return VCSaveProtectedConfigurationDataAtPaths(configs, subscriptions, &paths);
 }
 
-NSDictionary *VCLoadProtectedConfigurationData(BOOL *fileExistsOut) {
-    VCStoragePaths paths = VCMainStoragePaths();
-    return VCLoadProtectedConfigurationDataAtPaths(fileExistsOut, &paths);
-}
-
 static int TryBootstrapDaemon(void) {
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
@@ -224,7 +219,7 @@ static ssize_t SendRawCommand(NSData *outData, const struct timeval *rw_tv, int 
     return (ssize_t)used;
 }
 
-static NSString *VCSendDaemonCommand(NSString *cmdLine, BOOL allowBootstrap) {
+static NSString *VCSendDaemonCommand(NSString *cmdLine, BOOL allowBootstrap, BOOL describeIOErrors) {
     BOOL isConnectCommand = [cmdLine hasPrefix:@"CONNECT\t"] ||
                             [cmdLine hasPrefix:@"CONNECT_PRIVATE\t"];
 
@@ -252,6 +247,7 @@ static NSString *VCSendDaemonCommand(NSString *cmdLine, BOOL allowBootstrap) {
             }
 
             if (connected) {
+                if (!describeIOErrors) return nil;
                 return (last_errno == EPIPE || last_errno == ECONNRESET) ?
                     @"no response from daemon" :
                     [NSString stringWithFormat:@"write/read failed: %s", strerror(last_errno)];
@@ -260,6 +256,7 @@ static NSString *VCSendDaemonCommand(NSString *cmdLine, BOOL allowBootstrap) {
         }
     }
 
+    if (!describeIOErrors) return nil;
     if (last_errno == 0) {
         last_errno = ECONNREFUSED;
     }
@@ -267,11 +264,25 @@ static NSString *VCSendDaemonCommand(NSString *cmdLine, BOOL allowBootstrap) {
 }
 
 NSString *SendCommand(NSString *cmdLine) {
-    return VCSendDaemonCommand(cmdLine, YES);
+    return VCSendDaemonCommand(cmdLine, YES, YES);
+}
+
+static NSString *VCStoreLoadCommand(NSString *cmdLine) {
+    return VCSendDaemonCommand(cmdLine, YES, NO);
+}
+
+static NSString *VCStoreRetryCommand(NSString *cmdLine) {
+    return VCSendDaemonCommand(cmdLine, NO, NO);
+}
+
+NSDictionary *VCLoadProtectedConfigurationData(VCStoreLoadStatus *status, BOOL allowBootstrap) {
+    VCStoragePaths paths = VCMainStoragePaths();
+    paths.sendCommand = allowBootstrap ? VCStoreLoadCommand : VCStoreRetryCommand;
+    return VCReadConfigurationStore(&paths, status);
 }
 
 NSString *VCReadDiagnosticReport(BOOL includeTechnicalLogs) {
-    return VCSendDaemonCommand(includeTechnicalLogs ? @"REPORT\t1\n" : @"REPORT\t0\n", NO);
+    return VCSendDaemonCommand(includeTechnicalLogs ? @"REPORT\t1\n" : @"REPORT\t0\n", NO, YES);
 }
 
 NSString *ConnectCommandForURI(NSString *uri, BOOL protectLogs) {

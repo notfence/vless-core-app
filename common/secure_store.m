@@ -122,19 +122,20 @@ BOOL VCEnsureSecureStoreDirectoryAtPaths(const VCStoragePaths *paths) {
     return chmod(path, 0700) == 0;
 }
 
-NSData *VCReadSecureStoreFileAtPaths(BOOL *existsOut, const VCStoragePaths *paths) {
-    if (existsOut) *existsOut = NO;
+static NSData *VCReadSecureStoreFileAtPaths(VCStoreLoadStatus *status, const VCStoragePaths *paths) {
     const char *path = [paths->file fileSystemRepresentation];
     struct stat before;
-    if (lstat(path, &before) != 0) return nil;
-    if (existsOut) *existsOut = YES;
+    if (lstat(path, &before) != 0) {
+        *status = errno == ENOENT ? VCStoreMissing : VCStoreRetry;
+        return nil;
+    }
     if (!S_ISREG(before.st_mode) || S_ISLNK(before.st_mode) || before.st_uid != geteuid() || before.st_nlink != 1 ||
         before.st_size < 0 || (uint64_t)before.st_size > kVCSecureStoreMaximumBytes) {
         return nil;
     }
 
     int fd = open(path, O_RDONLY | O_NOFOLLOW);
-    if (fd < 0) return nil;
+    if (fd < 0) { *status = VCStoreRetry; return nil; }
     struct stat after;
     if (fstat(fd, &after) != 0 || !S_ISREG(after.st_mode) || after.st_uid != geteuid() || after.st_nlink != 1 ||
         after.st_dev != before.st_dev || after.st_ino != before.st_ino || after.st_size != before.st_size) {
@@ -194,8 +195,9 @@ BOOL VCWriteSecureStoreFileAtPaths(NSData *data, const VCStoragePaths *paths) {
     return YES;
 }
 
-BOOL VCLoadSecureStoreKeyAtPaths(unsigned char key[32], BOOL createIfMissing, const VCStoragePaths *paths) {
+static BOOL VCLoadSecureStoreKeyAtPaths(unsigned char key[32], BOOL createIfMissing, const VCStoragePaths *paths, VCStoreLoadStatus *status) {
     NSString *response = paths->sendCommand(createIfMissing ? @"STORE_KEY\tCREATE\n" : @"STORE_KEY\tGET\n");
+    if (!response && status) *status = VCStoreRetry;
     if (![response hasPrefix:@"OK "]) return NO;
     NSString *hex = [response substringFromIndex:3];
     hex = [hex stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -224,17 +226,31 @@ BOOL VCSaveProtectedConfigurationDataAtPaths(NSArray *configs, NSArray *subscrip
     if (!plaintext) return NO;
 
     unsigned char key[32];
-    if (!VCLoadSecureStoreKeyAtPaths(key, YES, paths)) return NO;
+    if (!VCLoadSecureStoreKeyAtPaths(key, YES, paths, NULL)) { OPENSSL_cleanse(key, sizeof(key)); return NO; }
     NSData *encrypted = VCEncryptSecureStorePayload(plaintext, key);
     OPENSSL_cleanse(key, sizeof(key));
     return encrypted != nil && VCWriteSecureStoreFileAtPaths(encrypted, paths);
 }
 
 NSDictionary *VCLoadProtectedConfigurationDataAtPaths(BOOL *fileExistsOut, const VCStoragePaths *paths) {
-    NSData *encrypted = VCReadSecureStoreFileAtPaths(fileExistsOut, paths);
+    VCStoreLoadStatus status;
+    NSDictionary *data = VCReadConfigurationStore(paths, &status);
+    if (fileExistsOut) *fileExistsOut = status != VCStoreMissing;
+    return data;
+}
+
+NSTimeInterval VCStoreRetryDelay(NSUInteger attempt, NSTimeInterval elapsed) {
+    NSTimeInterval remaining = 65.0 - elapsed;
+    if (remaining <= 0) return 0;
+    return MIN(remaining, attempt < 3 ? (double)(1U << attempt) : 5.0);
+}
+
+NSDictionary *VCReadConfigurationStore(const VCStoragePaths *paths, VCStoreLoadStatus *status) {
+    *status = VCStoreFailed;
+    NSData *encrypted = VCReadSecureStoreFileAtPaths(status, paths);
     if (!encrypted) return nil;
     unsigned char key[32];
-    if (!VCLoadSecureStoreKeyAtPaths(key, NO, paths)) return nil;
+    if (!VCLoadSecureStoreKeyAtPaths(key, NO, paths, status)) { OPENSSL_cleanse(key, sizeof(key)); return nil; }
     NSData *plaintext = VCDecryptSecureStorePayload(encrypted, key);
     OPENSSL_cleanse(key, sizeof(key));
     if (!plaintext) return nil;
@@ -250,6 +266,7 @@ NSDictionary *VCLoadProtectedConfigurationDataAtPaths(BOOL *fileExistsOut, const
     NSArray *configs = [payload objectForKey:@"configs"];
     NSArray *subscriptions = [payload objectForKey:@"subscriptions"];
     if (![configs isKindOfClass:[NSArray class]] || ![subscriptions isKindOfClass:[NSArray class]]) return nil;
+    *status = VCStoreLoaded;
     return payload;
 }
 

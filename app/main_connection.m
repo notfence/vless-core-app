@@ -91,6 +91,7 @@
 
 - (void)applicationDidBecomeActiveNotification:(NSNotification *)notification {
     (void)notification;
+    if (_configurationRetryable) [self retryConfigurationLoad];
     [self refreshPingNetworkState];
     if (!_pingNetworkTimer && ([_pingDisplayByURI count] || [_standalonePingCancellationsByURI count] ||
         [_subscriptionPingTokenByIdentifier count] || [_pingNetworkStarts count])) {
@@ -500,6 +501,10 @@
     NSString *runtimeURI = nil;
     BOOL protectLogs = NO;
     if (!disconnecting) {
+        if (_configurationLoading || _configurationUnavailable) {
+            [self showStatus:_configurationLoading ? @"Please wait for saved configurations" : @"Configuration store is unavailable" ok:_configurationLoading];
+            return;
+        }
         uri = [self uriForCurrentSelection];
         if (!uri) {
             if (_subscriptionTask && _selectedSubIndex >= 0 && _selectedSubIndex < (NSInteger)[_subscriptions count]) {

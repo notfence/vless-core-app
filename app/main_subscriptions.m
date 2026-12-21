@@ -496,7 +496,7 @@ static NSInteger SubscriptionResponseStatus(NSString *headers) {
 }
 
 - (void)startLaunchAutoUpdateIfNeeded {
-    if (_configurationLoading) return;
+    if (_configurationLoading || _configurationUnavailable) return;
     if (_didRunLaunchAutoUpdate) return;
     if (!_autoUpdateSubscriptions || [_subscriptions count] == 0) {
         _didRunLaunchAutoUpdate = YES;

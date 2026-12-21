@@ -1168,6 +1168,10 @@
 }
 
 - (void)importFileAtURL:(NSURL *)url {
+    if (_configurationUnavailable && !_configurationLoading) {
+        [self showStatus:@"Configuration store is unavailable" ok:NO];
+        return;
+    }
     if (_configurationLoading) {
         if (!_deferredImportURL) _deferredImportURL=[url copy];
         else [self showStatus:@"Configurations are loading. Try importing again when ready." ok:NO];
